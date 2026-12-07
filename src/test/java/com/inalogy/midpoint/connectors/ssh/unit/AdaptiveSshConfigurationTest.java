@@ -3,8 +3,10 @@ package com.inalogy.midpoint.connectors.ssh.unit;
 import com.inalogy.midpoint.connectors.ssh.AdaptiveSshConfiguration;
 
 import org.identityconnectors.common.security.GuardedString;
+import org.testng.Assert;
 import org.testng.annotations.Test;
 
+import java.nio.charset.Charset;
 import java.nio.file.Paths;
 
 @Test(groups = "unit")
@@ -126,6 +128,17 @@ public class AdaptiveSshConfigurationTest {
         AdaptiveSshConfiguration cfg = validConfig();
         cfg.setRemoteCharset("EBCDIC");
         cfg.validate();
+    }
+
+    @Test
+    public void testValidate_oemCodePages_succeedAndEncodeLikeTheConsole() {
+        for (String charset : new String[]{"IBM437", "IBM850"}) {
+            AdaptiveSshConfiguration cfg = validConfig();
+            cfg.setRemoteCharset(charset);
+            cfg.validate();
+        }
+        byte[] bytes = "Grüße".getBytes(Charset.forName("IBM437"));
+        Assert.assertEquals(bytes, new byte[]{'G', 'r', (byte) 0x81, (byte) 0xE1, 'e'});
     }
 
     @Test
