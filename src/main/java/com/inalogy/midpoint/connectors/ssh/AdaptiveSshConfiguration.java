@@ -90,7 +90,10 @@ public class AdaptiveSshConfiguration extends AbstractConfiguration implements S
             "Windows-1253",
             "Windows-1254",
             "Windows-1255",
-            "Windows-1256"
+            "Windows-1256",
+            // OEM code pages of the Windows console (PowerShell over Win32-OpenSSH)
+            "IBM437",
+            "IBM850"
     );
 
     //timeout for initial connection
