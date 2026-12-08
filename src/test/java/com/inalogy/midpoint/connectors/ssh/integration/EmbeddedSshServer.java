@@ -17,6 +17,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.security.KeyPair;
 import org.apache.sshd.common.config.keys.PublicKeyEntry;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.sshd.server.shell.ProcessShellFactory;
 
 public class EmbeddedSshServer {
 
@@ -50,6 +53,36 @@ public class EmbeddedSshServer {
         }
     }
 
+    /** A handler returning this makes the shell print the start marker and exit without the end one. */
+    public static final String CLOSE_SHELL_RESPONSE = "__TEST_CLOSE_SHELL__";
+    private final AtomicInteger shellsToRefuse = new AtomicInteger();
+    private final Set<InteractiveShellCommand> openShells = ConcurrentHashMap.newKeySet();
+    private String[] shellProcessCommand;
+
+    public void refuseNextShell() {
+        shellsToRefuse.incrementAndGet();
+    }
+
+    public void closeOpenShells() {
+        for (InteractiveShellCommand shell : openShells) {
+            shell.exit();
+        }
+    }
+
+    public int getActiveSessionCount() {
+        return sshd.getActiveSessions().size();
+    }
+
+    public void dropConnections() {
+        sshd.getActiveSessions().forEach(session -> session.close(true));
+    }
+
+    /** A real process (e.g. pwsh) as the shell instead of the emulated one. */
+    public void startWithShellProcess(String... command) throws IOException {
+        shellProcessCommand = command;
+        start();
+    }
+
     public void start() throws IOException {
         sshd = SshServer.setUpDefaultServer();
         sshd.setPort(0);
@@ -69,8 +102,16 @@ public class EmbeddedSshServer {
         // Shell mode: ShellFactory for persistent shell
         sshd.setShellFactory(new ShellFactory() {
             @Override
-            public Command createShell(ChannelSession channel) {
-                return new InteractiveShellCommand();
+            public Command createShell(ChannelSession channel) throws IOException {
+                if (shellsToRefuse.getAndUpdate(n -> Math.max(0, n - 1)) > 0) {
+                    throw new IOException("Shell refused by the test");
+                }
+                if (shellProcessCommand != null) {
+                    return new ProcessShellFactory(shellProcessCommand[0], shellProcessCommand).createShell(channel);
+                }
+                InteractiveShellCommand shell = new InteractiveShellCommand();
+                openShells.add(shell);
+                return shell;
             }
         });
 
@@ -207,6 +248,11 @@ public class EmbeddedSshServer {
 
                         if (startMarker != null && endMarker != null && actualCommand != null) {
                             String response = findResponse(actualCommand);
+                            if (CLOSE_SHELL_RESPONSE.equals(response)) {
+                                out.write((startMarker + "\n").getBytes(StandardCharsets.UTF_8));
+                                out.flush();
+                                break;
+                            }
                             // Write: start marker, response, end marker
                             out.write((startMarker + "\n").getBytes(StandardCharsets.UTF_8));
                             if (!response.isEmpty()) {
@@ -232,9 +278,15 @@ public class EmbeddedSshServer {
 
         @Override
         public void destroy(ChannelSession channel) {
+            openShells.remove(this);
             if (shellThread != null) {
                 shellThread.interrupt();
             }
+        }
+
+        void exit() {
+            openShells.remove(this);
+            exitCallback.onExit(0);
         }
     }
 }
