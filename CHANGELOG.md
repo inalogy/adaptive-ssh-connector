@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.4] - 2026-12-08
+### Security
+- PowerShell parameter values are now sent as single-quoted literals (shellType `powershell`). Previously they were wrapped in double quotes, so PowerShell expanded `$name` and `$(...)` inside them and a value could run code on the target host. Single-quote characters (including the typographic ones PowerShell accepts) are doubled; line breaks are sent outside the quotes as `` `r ``/`` `n `` so the command stays on one line and the persistent shell no longer waits for more input. Other shell types are unchanged.
+
+### Added
+- `remoteCharset` now accepts the Windows console OEM code pages `IBM437` (en-US) and `IBM850` (most Western European systems). Windows PowerShell started by Win32-OpenSSH reads and writes the console's OEM code page, so any other charset garbled non-ASCII text in persistent-shell mode.
+
 ## [1.3.3] - 2026-10-05
 ### Security
 - BouncyCastle 1.80 → 1.86 (transitive via sshj, pinned in dependencyManagement)
