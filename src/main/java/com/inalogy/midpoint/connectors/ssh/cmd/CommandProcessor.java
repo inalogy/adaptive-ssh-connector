@@ -158,7 +158,49 @@ public class CommandProcessor {
         if (this.dynamicConfiguration.isReplaceWhiteSpaceEnabled() && val.contains(" ")){
             val = val.replace(" ", this.dynamicConfiguration.getReplaceWhiteSpaceValue());
         }
+        if (Constants.TYPE_POWERSHELL.equals(configuration.getShellType())) {
+            return quotePowerShellLiteral(val);
+        }
         return '"' + val.replaceAll("\"", "\"\"") + '"';
+    }
+
+    /**
+     * A value as a PowerShell literal. PowerShell expands variables, subexpressions and backtick
+     * escapes inside double quotes, so a value like {@code $(...)} would run as code. Inside single
+     * quotes nothing is expanded; only single-quote characters are doubled, including the
+     * typographic ones PowerShell also accepts as quotes. Line breaks are sent as "`r" / "`n"
+     * joined with "+", so the command stays on one line (a persistent shell would otherwise wait
+     * for more input).
+     */
+    public static @NotNull String quotePowerShellLiteral(@NotNull String val) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder literal = new StringBuilder();
+        StringBuilder lineBreak = new StringBuilder();
+        for (char c : val.toCharArray()) {
+            if (c == '\r' || c == '\n') {
+                if (lineBreak.length() == 0) {
+                    parts.add("'" + literal + "'");
+                    literal.setLength(0);
+                }
+                lineBreak.append(c == '\r' ? "`r" : "`n");
+                continue;
+            }
+            if (lineBreak.length() > 0) {
+                parts.add("\"" + lineBreak + "\"");
+                lineBreak.setLength(0);
+            }
+            if (c == '\'' || c == '‘' || c == '’' || c == '‚' || c == '‛') {
+                literal.append(c);
+            }
+            literal.append(c);
+        }
+        if (lineBreak.length() > 0) {
+            parts.add("\"" + lineBreak + "\"");
+        }
+        if (literal.length() > 0 || parts.isEmpty()) {
+            parts.add("'" + literal + "'");
+        }
+        return parts.size() == 1 ? parts.get(0) : "(" + String.join(" + ", parts) + ")";
     }
 
     /**

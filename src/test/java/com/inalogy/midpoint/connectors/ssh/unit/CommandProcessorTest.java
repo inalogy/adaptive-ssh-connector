@@ -97,7 +97,47 @@ public class CommandProcessorTest {
 
         // powershell mode: no shell prefix, just the script path
         Assert.assertTrue(cmd.startsWith("C:\\scripts\\search.ps1"));
-        Assert.assertTrue(cmd.contains("-email \"user@test.com\""));
+        Assert.assertTrue(cmd.contains("-email 'user@test.com'"));
+    }
+
+    @Test
+    public void testPowerShellLiteral_plainAndEmpty() {
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral("user@test.com"), "'user@test.com'");
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral(""), "''");
+    }
+
+    @Test
+    public void testPowerShellLiteral_nothingExpanded() {
+        String value = "$(Get-Date) $env:COMPUTERNAME `n \"quoted\"";
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral(value), "'" + value + "'");
+    }
+
+    @Test
+    public void testPowerShellLiteral_everySingleQuoteDoubled() {
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral("O'Neil \u2018a\u2019 \u201Ab\u201B"),
+                "'O''Neil \u2018\u2018a\u2019\u2019 \u201A\u201Ab\u201B\u201B'");
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral("'; Write-Output x; '"),
+                "'''; Write-Output x; '''");
+    }
+
+    @Test
+    public void testPowerShellLiteral_lineBreaksOutsideTheQuotes() {
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral("a\r\nb\nc"),
+                "('a' + \"`r`n\" + 'b' + \"`n\" + 'c')");
+        Assert.assertEquals(CommandProcessor.quotePowerShellLiteral("\na\n"),
+                "('' + \"`n\" + 'a' + \"`n\")");
+    }
+
+    @Test
+    public void testProcess_powershell_commandStaysOnOneLine() {
+        DynamicConfiguration dc = DynamicConfigurationTestBuilder.buildExchangeBasic();
+        CommandProcessor cp = processor("powershell", "dash", dc);
+        Set<Attribute> attributes = attrs(AttributeBuilder.build("email", "<p>one</p>\r\n<p>$(whoami)</p>"));
+
+        String cmd = cp.process(attributes, "C:\\scripts\\update.ps1");
+
+        Assert.assertFalse(cmd.contains("\n") || cmd.contains("\r"), cmd);
+        Assert.assertTrue(cmd.contains("-email ('<p>one</p>' + \"`r`n\" + '<p>$(whoami)</p>')"), cmd);
     }
 
     @Test
