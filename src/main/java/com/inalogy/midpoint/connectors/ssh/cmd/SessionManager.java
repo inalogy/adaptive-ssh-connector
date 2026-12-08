@@ -12,6 +12,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.nio.charset.Charset;
+import java.util.regex.Pattern;
 
 import com.inalogy.midpoint.connectors.ssh.AdaptiveSshConfiguration;
 import com.inalogy.midpoint.connectors.ssh.utils.dynamicconfig.DynamicConfiguration;
@@ -45,6 +46,10 @@ public class SessionManager {
     private final AuthenticationManager authManager;
     private static final Log LOG = Log.getLog(SessionManager.class);
     private DynamicConfiguration dynamicConfiguration;
+    // pwsh 7 writes cursor-key mode sequences each time it reads a line; they would precede output.
+    private static final Pattern TERMINAL_CONTROL_SEQUENCE = Pattern.compile("\u001B\\[[0-9;?]*[A-Za-z]");
+    private static final String COMMAND_STOPPED =
+            "The command stopped before its end: a terminating error, or break or continue outside a loop.";
 
     public SessionManager(AdaptiveSshConfiguration configuration, DynamicConfiguration dynamicConfiguration) {
         this.configuration = configuration;
@@ -108,6 +113,11 @@ public class SessionManager {
         try {
             String output = runShellWithMarkers(processedCommand, configuration.getSshResponseTimeout());
             handleErrors(output);
+            // A stopped command is an error also without a generalFatalErrorMessage.
+            if (Constants.TYPE_POWERSHELL.equals(configuration.getShellType()) && output.contains(COMMAND_STOPPED)) {
+                closeSession();
+                throw new ConnectorException("The command stopped before its end, output: " + output);
+            }
             return output;
 
         } catch (TimeoutException | IOException e) {
@@ -141,7 +151,7 @@ public class SessionManager {
         String startMarker = "__COMMAND_START__" + uuid;
         String endMarker = "__COMMAND_DONE__" + uuid;
 
-        String finalCommand = "echo " + startMarker + " ; " + processedCommand + " ; echo " + endMarker + "\r\n";
+        String finalCommand = markedCommand(processedCommand, uuid);
         shellWriter.write(finalCommand.getBytes(Charset.forName(this.configuration.getRemoteCharset())));
         shellWriter.flush();
 
@@ -154,6 +164,14 @@ public class SessionManager {
 
                 while ((line = shellReader.readLine()) != null) {
                     LOG.ok("SHELL LINE: {0}", line);
+                    // Windows PowerShell echoes each input line; the input splits the markers,
+                    // so an echo carries the uuid but no whole marker.
+                    if (Constants.TYPE_POWERSHELL.equals(configuration.getShellType())) {
+                        line = TERMINAL_CONTROL_SEQUENCE.matcher(line).replaceAll("");
+                        if (line.contains(uuid) && !line.contains(startMarker) && !line.contains(endMarker)) {
+                            continue;
+                        }
+                    }
 
                     if (line.contains(startMarker)) {
                         insideCommandOutput = true;
@@ -189,6 +207,27 @@ public class SessionManager {
 
 
 
+
+    // PowerShell drops the rest of a line on a terminating error, so the command gets its own line
+    // (no try block: it makes script errors fatal); Write-Host '' ends a last line without its end.
+    private String markedCommand(String processedCommand, String uuid) {
+        if (!Constants.TYPE_POWERSHELL.equals(configuration.getShellType())) {
+            return "echo __COMMAND_START__" + uuid + " ; " + processedCommand
+                    + " ; echo __COMMAND_DONE__" + uuid + "\r\n";
+        }
+        String fatalErrorMessage = this.dynamicConfiguration.getSettings().getSearchOperationSettings()
+                .getGeneralFatalErrorMessage();
+        String stoppedMessage = COMMAND_STOPPED;
+        if (fatalErrorMessage != null && !fatalErrorMessage.isEmpty()) {
+            stoppedMessage = fatalErrorMessage + " " + stoppedMessage;
+        }
+        return "echo ('__COMMAND_START__' + '" + uuid + "') ; $__CONNECTOR_COMMAND_COMPLETED__ = $false\r\n"
+                + processedCommand + " ; $__CONNECTOR_COMMAND_COMPLETED__ = $true ; Write-Host '' # "
+                + uuid + "\r\n"
+                + "if (-not $__CONNECTOR_COMMAND_COMPLETED__) { Write-Output "
+                + CommandProcessor.quotePowerShellLiteral(stoppedMessage) + " }"
+                + " ; echo ('__COMMAND_DONE__' + '" + uuid + "')\r\n";
+    }
 
     public void initSshClient(){
         if (ssh == null || !ssh.isConnected()) {
