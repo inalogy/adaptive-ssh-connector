@@ -345,4 +345,25 @@ public class CommandProcessorTest {
 
         Assert.assertEquals(cmd, "sh /scripts/search.sh");
     }
+
+    @Test
+    public void testProcess_emptyValueList_sendsTheEmptyAttributeToken() {
+        DynamicConfiguration dc = DynamicConfigurationTestBuilder.buildExchangeBasic();
+        CommandProcessor cp = processor("shell", "dash", dc);
+
+        String cmd = cp.process(attrs(AttributeBuilder.build("email", java.util.Collections.emptyList())),
+                "/scripts/update.sh");
+
+        Assert.assertEquals(cmd, "sh /scripts/update.sh -email \"null\"");
+    }
+
+    @Test
+    public void testProcess_attributeWithoutValue_sendsTheEmptyAttributeToken() {
+        DynamicConfiguration dc = DynamicConfigurationTestBuilder.buildExchangeBasic();
+        CommandProcessor cp = processor("shell", "dash", dc);
+
+        String cmd = cp.process(attrs(AttributeBuilder.build("email")), "/scripts/update.sh");
+
+        Assert.assertEquals(cmd, "sh /scripts/update.sh -email \"null\"");
+    }
 }
