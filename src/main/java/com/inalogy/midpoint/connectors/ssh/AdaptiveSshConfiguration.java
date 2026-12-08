@@ -1,5 +1,6 @@
 package com.inalogy.midpoint.connectors.ssh;
 
+import com.inalogy.midpoint.connectors.ssh.cmd.ConnectorKnownHostsVerifier;
 import com.inalogy.midpoint.connectors.ssh.utils.Constants;
 
 import org.identityconnectors.common.security.GuardedString;
@@ -114,6 +115,7 @@ public class AdaptiveSshConfiguration extends AbstractConfiguration implements S
     public String dynamicConfigurationFilePath;
     private String[] knownHosts;
     private boolean isUsePersistentShell = false;
+    private boolean acceptAnyHostKey;
     @Override
     public void validate() {
         if (host == null || host.isBlank()) {
@@ -189,6 +191,11 @@ public class AdaptiveSshConfiguration extends AbstractConfiguration implements S
         }
         if (connectTimeout < 1 || connectTimeout > 300) {
             throw new IllegalArgumentException("Connect timeout must be between 1 and 300 seconds.");
+        }
+        if (!acceptAnyHostKey && !new ConnectorKnownHostsVerifier().parse(knownHosts).hasEntries()) {
+            throw new IllegalArgumentException("Known hosts has no valid entry, so the connector cannot verify"
+                    + " the server's host key and would send its credentials to any host. Set the server's"
+                    + " host key in knownHosts, or set acceptAnyHostKey to true to accept any host key.");
         }
     }
 
@@ -312,6 +319,17 @@ public class AdaptiveSshConfiguration extends AbstractConfiguration implements S
 
     public void setKnownHosts(String[] knownHosts) {
         this.knownHosts = knownHosts;
+    }
+
+    @ConfigurationProperty(order = 181,
+            displayMessageKey = "AcceptAnyHostKey.display",
+            helpMessageKey = "AcceptAnyHostKey.help")
+    public boolean isAcceptAnyHostKey() {
+        return acceptAnyHostKey;
+    }
+
+    public void setAcceptAnyHostKey(boolean acceptAnyHostKey) {
+        this.acceptAnyHostKey = acceptAnyHostKey;
     }
 
     @ConfigurationProperty(order = 185,
