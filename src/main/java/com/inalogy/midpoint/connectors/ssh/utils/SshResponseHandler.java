@@ -120,6 +120,10 @@ public class SshResponseHandler {
                    " headerAttributeNames: {0}  received attributeValues: {1}", Arrays.toString(attributeNames),  Arrays.toString(attributeValues)) ;
             throw new ConnectorException("the number of attribute names does not match the number of attribute values. expectedAttributeNames: " + Arrays.toString(attributeNames) + "received attributeValues: " + Arrays.toString(attributeValues));
         }
+        if (validAttributes.get("icfsName") == null || validAttributes.get("icfsUid") == null) {
+            throw new ConnectorException("The script output has no column " + this.schemaType.getIcfsUid()
+                    + " or " + this.schemaType.getIcfsName() + "; header: " + Arrays.toString(attributeNames));
+        }
         //validate if icfsUid and name are not empty strings
         if (validAttributes.get("icfsName").isEmpty() || validAttributes.get("icfsUid").isEmpty()){
             LOG.error("Parsing Search Result returned empty icfsName or icfsUid, please validate scripts");
@@ -160,6 +164,9 @@ public class SshResponseHandler {
         handleCreateOperationErrors();
         String RESPONSE_COLUMN_SEPARATOR = this.dynamicConfiguration.getSettings().getScriptResponseSettings().getResponseColumnSeparator();
         String[] lines = this.rawResponse.split(this.dynamicConfiguration.getSettings().getScriptResponseSettings().getResponseNewLineSeparator());
+        if (lines.length < 2) {
+            throw new InvalidCreateScriptOutputException(this.rawResponse);
+        }
 
         // read first line that always contains attr names
         String[] attributeNames = lines[0].split(Pattern.quote(RESPONSE_COLUMN_SEPARATOR));

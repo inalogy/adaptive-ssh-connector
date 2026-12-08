@@ -454,4 +454,22 @@ public class ConnectorExecModeIntegrationTest {
             connector.dispose();
         }
     }
+
+    @Test
+    public void testSearchAll_handlerReturnsFalse_noFurtherObjects() {
+        server.registerCommandHandler("searchScript", cmd -> "ExchangeGuid||UserPrincipalName||email\n"
+                + "guid-1||user1@test.com||user1@mail.com\n"
+                + "guid-2||user2@test.com||user2@mail.com");
+        AdaptiveSshConnector connector = createConnector();
+        try {
+            List<ConnectorObject> handled = new ArrayList<>();
+            connector.executeQuery(new ObjectClass("user"), null, obj -> {
+                handled.add(obj);
+                return false;
+            }, new OperationOptionsBuilder().build());
+            Assert.assertEquals(handled.size(), 1);
+        } finally {
+            connector.dispose();
+        }
+    }
 }
