@@ -15,6 +15,9 @@ import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.apache.sshd.server.shell.ProcessShellFactory;
 
 public class EmbeddedSshServer {
 
@@ -38,6 +41,40 @@ public class EmbeddedSshServer {
         return lastReceivedCommand;
     }
 
+    private String[] shellProcessCommand;
+    private boolean isEchoingPowerShell;
+
+    /** A real process (e.g. pwsh) as the shell instead of the emulated one. */
+    public void startWithShellProcess(String... command) throws IOException {
+        shellProcessCommand = command;
+        start();
+    }
+
+    /** Emulates Windows PowerShell over OpenSSH: each input line is echoed after a prompt. */
+    public void startAsEchoingPowerShell() throws IOException {
+        isEchoingPowerShell = true;
+        start();
+    }
+
+    /** A handler response starting with this is written without a line end (Write-Host -NoNewline). */
+    public static final String WITHOUT_LINE_END = "__TEST_WITHOUT_LINE_END__";
+
+    private static final Pattern POWERSHELL_MARKER =
+            Pattern.compile("echo \\('(__COMMAND_(?:START|DONE)__)' \\+ '([0-9a-f-]+)'\\)");
+
+    private String powerShellLineOutput(String line) {
+        Matcher marker = POWERSHELL_MARKER.matcher(line);
+        String commandEnd = " ; $__CONNECTOR_COMMAND_COMPLETED__ = $true";
+        if (line.contains(commandEnd)) {
+            String response = findResponse(line.substring(0, line.indexOf(commandEnd)));
+            String lineEnd = line.contains("Write-Host ''") ? "\n" : "";
+            return response.startsWith(WITHOUT_LINE_END)
+                    ? response.substring(WITHOUT_LINE_END.length()) + lineEnd
+                    : response + "\n" + lineEnd;
+        }
+        return marker.find() ? marker.group(1) + marker.group(2) + "\n" : null;
+    }
+
     public void start() throws IOException {
         sshd = SshServer.setUpDefaultServer();
         sshd.setPort(0);
@@ -57,7 +94,10 @@ public class EmbeddedSshServer {
         // Shell mode: ShellFactory for persistent shell
         sshd.setShellFactory(new ShellFactory() {
             @Override
-            public Command createShell(ChannelSession channel) {
+            public Command createShell(ChannelSession channel) throws IOException {
+                if (shellProcessCommand != null) {
+                    return new ProcessShellFactory(shellProcessCommand[0], shellProcessCommand).createShell(channel);
+                }
                 return new InteractiveShellCommand();
             }
         });
@@ -170,6 +210,15 @@ public class EmbeddedSshServer {
                     while ((line = reader.readLine()) != null) {
                         line = line.trim();
                         if (line.isEmpty()) continue;
+                        if (isEchoingPowerShell) {
+                            out.write(("PS C:\\> " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                            String lineOutput = powerShellLineOutput(line);
+                            if (lineOutput != null && !lineOutput.isEmpty() && !lineOutput.equals("\n")) {
+                                out.write(lineOutput.getBytes(StandardCharsets.UTF_8));
+                            }
+                            out.flush();
+                            continue;
+                        }
 
                         // Parse the compound command:
                         // echo __COMMAND_START__<uuid> ; <actual command> ; echo __COMMAND_DONE__<uuid>
