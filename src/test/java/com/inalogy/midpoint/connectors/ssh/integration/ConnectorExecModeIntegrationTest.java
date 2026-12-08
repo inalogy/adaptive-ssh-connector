@@ -472,4 +472,21 @@ public class ConnectorExecModeIntegrationTest {
             connector.dispose();
         }
     }
+
+    @Test
+    public void testDispose_keepsTheSchemaOfOtherPooledInstances() throws Exception {
+        server.registerCommandHandler("searchScript", cmd ->
+                "ExchangeGuid||UserPrincipalName||email\nguid-1||user1@test.com||user1@mail.com");
+        AdaptiveSshConnector first = createConnector();
+        AdaptiveSshConnector second = createConnector();
+        try {
+            first.executeQuery(new ObjectClass("user"), null, obj -> true, new OperationOptionsBuilder().build());
+            second.dispose();
+            java.lang.reflect.Field schema = AdaptiveSshConnector.class.getDeclaredField("schema");
+            schema.setAccessible(true);
+            Assert.assertNotNull(schema.get(null), "dispose() of one instance dropped the schema the other one uses");
+        } finally {
+            first.dispose();
+        }
+    }
 }
