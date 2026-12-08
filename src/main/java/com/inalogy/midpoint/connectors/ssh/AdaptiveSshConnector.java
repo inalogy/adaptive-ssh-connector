@@ -68,9 +68,6 @@ public class AdaptiveSshConnector implements
     @Override
     public void dispose() {
         this.configuration = null;
-        if (AdaptiveSshConnector.schema != null) {
-            AdaptiveSshConnector.schema = null;
-        }
         if (this.commandProcessor != null) {
             this.commandProcessor = null;
         }
