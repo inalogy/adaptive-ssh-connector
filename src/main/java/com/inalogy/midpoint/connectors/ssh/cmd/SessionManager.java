@@ -111,6 +111,10 @@ public class SessionManager {
 
         } catch (TimeoutException | IOException e) {
             closeSession();
+            if (e instanceof IOException) {
+                LOG.error(e, "SSH shell connection failed. Closing session");
+                throw new ConnectorIOException("SSH shell connection failed: " + e.getMessage(), e);
+            }
             LOG.error("SSH shell command timed out. Closing session");
             throw new ConnectorIOException("SSH shell command timed out after "
                     + configuration.getSshResponseTimeout() + " seconds", e);
@@ -166,6 +170,10 @@ public class SessionManager {
                     }
                 }
 
+                if (line == null) {
+                    throw new EOFException("The shell output ended before the end marker; output so far: "
+                            + outputBuilder.toString().trim());
+                }
                 return outputBuilder.toString().trim();
             };
 
@@ -214,7 +222,7 @@ public class SessionManager {
     }
 
     public boolean isConnectionAlive(){
-        return ssh != null && ssh.isConnected();
+        return ssh != null && ssh.isConnected() && (session == null || session.isOpen());
     }
 
     public void disposeSshClient(){
@@ -223,7 +231,14 @@ public class SessionManager {
                 FlagSettings disposeScriptSettings = this.dynamicConfiguration.getSettings().getConnectorSettings().getDisposeScript();
                 if (this.configuration.isUsePersistentShell() && disposeScriptSettings != null && disposeScriptSettings.isEnabled()){
                     LOG.info("Executing DisposeScript.");
-                    this.execViaShell(disposeScriptSettings.getValue());
+                    // Only in an open shell; a failed script does not skip the disconnect.
+                    if (session != null && session.isOpen()) {
+                        try {
+                            this.execViaShell(disposeScriptSettings.getValue());
+                        } catch (RuntimeException e) {
+                            LOG.error(e, "Dispose script failed, disconnecting anyway");
+                        }
+                    }
                 }
                 LOG.info("Disposing SSHClient");
                 ssh.disconnect();
@@ -238,6 +253,9 @@ public class SessionManager {
         if (ssh != null && ssh.isConnected() && !ssh.isAuthenticated()) {
             authManager.authenticate(ssh);
         }
+        if (session != null && !session.isOpen()) {
+            closeSession();
+        }
         try {
             if (ssh != null && ssh.isConnected() && session == null) {
                 session = ssh.startSession();
@@ -249,6 +267,7 @@ public class SessionManager {
                             shell.getInputStream(),
                             Charset.forName(configuration.getRemoteCharset())
                     ));
+                    logErrorOutput(shell.getErrorStream());
 
                     String preloadScriptPath = "";
                     FlagSettings preloadScriptSettings = this.dynamicConfiguration.getSettings().getConnectorSettings().getPreloadScript();
@@ -261,8 +280,27 @@ public class SessionManager {
                 }
             }
         } catch (Exception e) {
+            closeSession();
             throw new ConnectionFailedException("Error starting SSH session/shell: " + e.getMessage(), e);
         }
+    }
+
+    // Unread stderr fills the channel window (about 2 MB in one command) and stops stdout as well.
+    // Debug level only: a shell's error messages can quote the command line with its values.
+    private void logErrorOutput(InputStream errorStream) {
+        Thread reader = new Thread(() -> {
+            try (Reader text = new InputStreamReader(errorStream, Charset.forName(configuration.getRemoteCharset()))) {
+                char[] chunk = new char[8192];
+                int length;
+                while ((length = text.read(chunk)) != -1) {
+                    LOG.ok("SHELL STDERR: {0}", new String(chunk, 0, length).trim());
+                }
+            } catch (IOException e) {
+                LOG.ok("Shell error output closed: {0}", e.getMessage());
+            }
+        }, "ssh-shell-stderr");
+        reader.setDaemon(true);
+        reader.start();
     }
 
     private void executePreloadScript(String preloadScriptPath,FlagSettings preloadScriptSettings) {
