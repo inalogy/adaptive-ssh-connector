@@ -10,6 +10,7 @@ import com.inalogy.midpoint.connectors.ssh.utils.dynamicconfig.DynamicConfigurat
 
 import org.identityconnectors.common.security.GuardedString;
 import org.identityconnectors.framework.common.exceptions.AlreadyExistsException;
+import org.identityconnectors.framework.common.exceptions.ConnectionFailedException;
 import org.identityconnectors.framework.common.exceptions.ConnectorException;
 import org.identityconnectors.framework.common.exceptions.UnknownUidException;
 import org.identityconnectors.framework.common.objects.*;
@@ -59,6 +60,7 @@ public class ConnectorExecModeIntegrationTest {
         cfg.setDynamicConfigurationFilePath(Paths.get("src/test/resources/unit/dynconfig-exchange-basic.json").toAbsolutePath().toString());
         cfg.setConnectTimeout(5);
         cfg.setSshResponseTimeout(5);
+        cfg.setKnownHosts(new String[]{server.getKnownHostsEntry()});
         return cfg;
     }
 
@@ -379,6 +381,75 @@ public class ConnectorExecModeIntegrationTest {
                     obj -> true,
                     new OperationOptionsBuilder().build()
             );
+        } finally {
+            connector.dispose();
+        }
+    }
+
+    private static final String OTHER_HOST_KEY =
+            "localhost ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFu9aJ2048HRmo2Yf11UjLyVpX3CGliEqiTEvHfIBotL";
+
+    @Test
+    public void testInit_noKnownHosts_fails() {
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setKnownHosts(null);
+        Assert.expectThrows(IllegalArgumentException.class, () -> new AdaptiveSshConnector().init(cfg));
+    }
+
+    @Test
+    public void testInit_noKnownHostsButAcceptAnyHostKey_connects() {
+        server.registerCommandHandler("echo", cmd -> "Hello");
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setKnownHosts(null);
+        cfg.setAcceptAnyHostKey(true);
+        AdaptiveSshConnector connector = new AdaptiveSshConnector();
+        connector.init(cfg);
+        try {
+            connector.test();
+        } finally {
+            connector.dispose();
+        }
+    }
+
+    @Test
+    public void testInit_otherHostKey_connectionFails() {
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setKnownHosts(new String[]{OTHER_HOST_KEY});
+        Assert.expectThrows(ConnectionFailedException.class, () -> new AdaptiveSshConnector().init(cfg));
+    }
+
+    @Test
+    public void testInit_knownHostsEntryWithThePort_connects() {
+        server.registerCommandHandler("echo", cmd -> "Hello");
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setKnownHosts(new String[]{
+                server.getKnownHostsEntry().replaceFirst("^localhost", "[localhost]:" + server.getPort())});
+        AdaptiveSshConnector connector = new AdaptiveSshConnector();
+        connector.init(cfg);
+        try {
+            connector.test();
+        } finally {
+            connector.dispose();
+        }
+    }
+
+    @Test
+    public void testInit_knownHostsEntryForAnotherPort_connectionFails() {
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setKnownHosts(new String[]{
+                server.getKnownHostsEntry().replaceFirst("^localhost", "[localhost]:" + (server.getPort() + 1))});
+        Assert.expectThrows(ConnectionFailedException.class, () -> new AdaptiveSshConnector().init(cfg));
+    }
+
+    @Test
+    public void testInit_hostInCapitals_matchesALowerCaseEntry() {
+        server.registerCommandHandler("echo", cmd -> "Hello");
+        AdaptiveSshConfiguration cfg = createConfig();
+        cfg.setHost("LOCALHOST");
+        AdaptiveSshConnector connector = new AdaptiveSshConnector();
+        connector.init(cfg);
+        try {
+            connector.test();
         } finally {
             connector.dispose();
         }

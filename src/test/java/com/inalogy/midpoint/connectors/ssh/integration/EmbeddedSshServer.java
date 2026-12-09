@@ -15,6 +15,8 @@ import java.nio.file.Files;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.security.KeyPair;
+import org.apache.sshd.common.config.keys.PublicKeyEntry;
 
 public class EmbeddedSshServer {
 
@@ -36,6 +38,16 @@ public class EmbeddedSshServer {
 
     public String getLastReceivedCommand() {
         return lastReceivedCommand;
+    }
+
+    /** A known_hosts line with this server's host key. */
+    public String getKnownHostsEntry() {
+        try {
+            KeyPair hostKey = sshd.getKeyPairProvider().loadKeys(null).iterator().next();
+            return "localhost " + PublicKeyEntry.toString(hostKey.getPublic());
+        } catch (Exception e) {
+            throw new IllegalStateException("Cannot read the host key", e);
+        }
     }
 
     public void start() throws IOException {

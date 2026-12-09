@@ -5,6 +5,7 @@ import java.io.StringReader;
 import java.security.PublicKey;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.identityconnectors.framework.common.exceptions.ConfigurationException;
 
@@ -40,11 +41,29 @@ public class ConnectorKnownHostsVerifier implements HostKeyVerifier  {
         return this;
     }
 
+    private boolean acceptAnyHostKey;
+
+    /** Whether any host key is accepted when there is no known hosts entry. */
+    public ConnectorKnownHostsVerifier acceptAnyHostKey(boolean acceptAnyHostKey) {
+        this.acceptAnyHostKey = acceptAnyHostKey;
+        return this;
+    }
+
+    /** Blank, comment and unreadable lines are entries too, ones that match no host. */
+    public boolean hasEntries() {
+        for (OpenSSHKnownHosts.KnownHostEntry entry : entries) {
+            if (entry instanceof OpenSSHKnownHosts.HostEntry) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 
     @Override
     public boolean verify(String hostname, int port, PublicKey key) {
-        if (entries.isEmpty()) {
-            return true;
+        if (!hasEntries()) {
+            return acceptAnyHostKey;
         }
 
         final KeyType type = KeyType.fromKey(key);
@@ -54,7 +73,10 @@ public class ConnectorKnownHostsVerifier implements HostKeyVerifier  {
 
         for (OpenSSHKnownHosts.KnownHostEntry entry : entries) {
             try {
-                if (entry.appliesTo(type, hostname) && entry.verify(key)) {
+                // known_hosts names hosts in lower case, as [host]:port for a port other than 22.
+                String host = hostname.toLowerCase(Locale.ROOT);
+                String hostWithPort = "[" + host + "]:" + port;
+                if ((entry.appliesTo(type, host) || entry.appliesTo(type, hostWithPort)) && entry.verify(key)) {
                     return true;
                 }
             } catch (IOException e) {

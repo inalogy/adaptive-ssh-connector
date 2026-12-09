@@ -48,7 +48,8 @@ public class SessionManager {
 
     public SessionManager(AdaptiveSshConfiguration configuration, DynamicConfiguration dynamicConfiguration) {
         this.configuration = configuration;
-        this.hostKeyVerifier = new ConnectorKnownHostsVerifier().parse(this.configuration.getKnownHosts());
+        this.hostKeyVerifier = new ConnectorKnownHostsVerifier().parse(this.configuration.getKnownHosts())
+                .acceptAnyHostKey(this.configuration.isAcceptAnyHostKey());
         this.authManager = new AuthenticationManager(this.configuration);
         this.dynamicConfiguration = dynamicConfiguration;
     }

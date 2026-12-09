@@ -57,6 +57,7 @@ public class ConnectorPersistentShellIntegrationTest {
         cfg.setDynamicConfigurationFilePath(Paths.get("src/test/resources/unit/dynconfig-exchange-basic.json").toAbsolutePath().toString());
         cfg.setConnectTimeout(5);
         cfg.setSshResponseTimeout(10);
+        cfg.setKnownHosts(new String[]{server.getKnownHostsEntry()});
         return cfg;
     }
 

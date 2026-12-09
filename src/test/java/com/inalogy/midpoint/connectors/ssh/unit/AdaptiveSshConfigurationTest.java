@@ -31,7 +31,34 @@ public class AdaptiveSshConfigurationTest {
         cfg.setAuthenticationScheme("password");
         cfg.setRemoteCharset("UTF-8");
         cfg.setConnectTimeout(10);
+        cfg.setKnownHosts(new String[]{OTHER_HOST_KEY});
         return cfg;
+    }
+
+    private static final String OTHER_HOST_KEY =
+            "localhost ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFu9aJ2048HRmo2Yf11UjLyVpX3CGliEqiTEvHfIBotL";
+
+    @Test
+    public void testValidate_noKnownHosts_failsNamingTheOptOut() {
+        AdaptiveSshConfiguration cfg = validConfig();
+        cfg.setKnownHosts(null);
+        IllegalArgumentException thrown = Assert.expectThrows(IllegalArgumentException.class, cfg::validate);
+        Assert.assertTrue(thrown.getMessage().contains("acceptAnyHostKey"), thrown.getMessage());
+    }
+
+    @Test
+    public void testValidate_blankKnownHosts_fails() {
+        AdaptiveSshConfiguration cfg = validConfig();
+        cfg.setKnownHosts(new String[]{" "});
+        Assert.expectThrows(IllegalArgumentException.class, cfg::validate);
+    }
+
+    @Test
+    public void testValidate_noKnownHostsButAcceptAnyHostKey_succeeds() {
+        AdaptiveSshConfiguration cfg = validConfig();
+        cfg.setKnownHosts(null);
+        cfg.setAcceptAnyHostKey(true);
+        cfg.validate();
     }
 
     @Test
