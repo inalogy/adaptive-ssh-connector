@@ -101,6 +101,10 @@ public class DynamicConfigurationTestBuilder {
         return dc;
     }
 
+    public static void setPreloadScript(DynamicConfiguration dc, String path, String successReturnValue) {
+        dc.getSettings().getConnectorSettings().setPreloadScript(flagWithSuccess(true, path, successReturnValue));
+    }
+
     public static void reset() {
         DynamicConfiguration.resetInstance();
     }

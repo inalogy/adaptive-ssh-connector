@@ -68,9 +68,6 @@ public class AdaptiveSshConnector implements
     @Override
     public void dispose() {
         this.configuration = null;
-        if (AdaptiveSshConnector.schema != null) {
-            AdaptiveSshConnector.schema = null;
-        }
         if (this.commandProcessor != null) {
             this.commandProcessor = null;
         }
@@ -167,7 +164,9 @@ public class AdaptiveSshConnector implements
             Set<Map<String, String>> parsedResponse  = new SshResponseHandler(schemaType, sshRawResponse, this.dynamicConfiguration).parseSearchOperation();
             for (Map<String, String> parsedResponseLine: parsedResponse){
                 ConnectorObject connectorObject = UniversalObjectsHandler.convertObjectToConnectorObject(schemaType, parsedResponseLine, this.dynamicConfiguration);
-                handler.handle(connectorObject);
+                if (!handler.handle(connectorObject)) {
+                    break;
+                }
             }
         }
     }

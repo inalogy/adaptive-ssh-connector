@@ -152,8 +152,12 @@ public class ConnectorPersistentShellIntegrationTest {
 
         AdaptiveSshConnector connector = new AdaptiveSshConnector();
         connector.init(createPersistentConfigWithPreload());
-        // init() triggers startSession() → executePreloadScript() → mismatch → close + throw
-        connector.dispose();
+        // The first operation starts the shell and runs the preload script; dispose starts none.
+        try {
+            connector.test();
+        } finally {
+            connector.dispose();
+        }
     }
 
     @Test(expectedExceptions = ConnectionFailedException.class)
@@ -163,7 +167,11 @@ public class ConnectorPersistentShellIntegrationTest {
 
         AdaptiveSshConnector connector = new AdaptiveSshConnector();
         connector.init(createPersistentConfigWithPreload());
-        connector.dispose();
+        try {
+            connector.test();
+        } finally {
+            connector.dispose();
+        }
     }
 
     @Test

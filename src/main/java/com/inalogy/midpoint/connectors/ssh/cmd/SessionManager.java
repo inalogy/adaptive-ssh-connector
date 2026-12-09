@@ -12,6 +12,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.nio.charset.Charset;
+import java.util.regex.Pattern;
 
 import com.inalogy.midpoint.connectors.ssh.AdaptiveSshConfiguration;
 import com.inalogy.midpoint.connectors.ssh.utils.dynamicconfig.DynamicConfiguration;
@@ -45,6 +46,10 @@ public class SessionManager {
     private final AuthenticationManager authManager;
     private static final Log LOG = Log.getLog(SessionManager.class);
     private DynamicConfiguration dynamicConfiguration;
+    // pwsh 7 writes cursor-key mode sequences each time it reads a line; they would precede output.
+    private static final Pattern TERMINAL_CONTROL_SEQUENCE = Pattern.compile("\u001B\\[[0-9;?]*[A-Za-z]");
+    private static final String COMMAND_STOPPED =
+            "The command stopped before its end: a terminating error, or break or continue outside a loop.";
 
     public SessionManager(AdaptiveSshConfiguration configuration, DynamicConfiguration dynamicConfiguration) {
         this.configuration = configuration;
@@ -108,10 +113,19 @@ public class SessionManager {
         try {
             String output = runShellWithMarkers(processedCommand, configuration.getSshResponseTimeout());
             handleErrors(output);
+            // A stopped command is an error also without a generalFatalErrorMessage.
+            if (Constants.TYPE_POWERSHELL.equals(configuration.getShellType()) && output.contains(COMMAND_STOPPED)) {
+                closeSession();
+                throw new ConnectorException("The command stopped before its end, output: " + output);
+            }
             return output;
 
         } catch (TimeoutException | IOException e) {
             closeSession();
+            if (e instanceof IOException) {
+                LOG.error(e, "SSH shell connection failed. Closing session");
+                throw new ConnectorIOException("SSH shell connection failed: " + e.getMessage(), e);
+            }
             LOG.error("SSH shell command timed out. Closing session");
             throw new ConnectorIOException("SSH shell command timed out after "
                     + configuration.getSshResponseTimeout() + " seconds", e);
@@ -137,7 +151,7 @@ public class SessionManager {
         String startMarker = "__COMMAND_START__" + uuid;
         String endMarker = "__COMMAND_DONE__" + uuid;
 
-        String finalCommand = "echo " + startMarker + " ; " + processedCommand + " ; echo " + endMarker + "\r\n";
+        String finalCommand = markedCommand(processedCommand, uuid);
         shellWriter.write(finalCommand.getBytes(Charset.forName(this.configuration.getRemoteCharset())));
         shellWriter.flush();
 
@@ -150,6 +164,14 @@ public class SessionManager {
 
                 while ((line = shellReader.readLine()) != null) {
                     LOG.ok("SHELL LINE: {0}", line);
+                    // Windows PowerShell echoes each input line; the input splits the markers,
+                    // so an echo carries the uuid but no whole marker.
+                    if (Constants.TYPE_POWERSHELL.equals(configuration.getShellType())) {
+                        line = TERMINAL_CONTROL_SEQUENCE.matcher(line).replaceAll("");
+                        if (line.contains(uuid) && !line.contains(startMarker) && !line.contains(endMarker)) {
+                            continue;
+                        }
+                    }
 
                     if (line.contains(startMarker)) {
                         insideCommandOutput = true;
@@ -167,6 +189,10 @@ public class SessionManager {
                     }
                 }
 
+                if (line == null) {
+                    throw new EOFException("The shell output ended before the end marker; output so far: "
+                            + outputBuilder.toString().trim());
+                }
                 return outputBuilder.toString().trim();
             };
 
@@ -181,6 +207,27 @@ public class SessionManager {
 
 
 
+
+    // PowerShell drops the rest of a line on a terminating error, so the command gets its own line
+    // (no try block: it makes script errors fatal); Write-Host '' ends a last line without its end.
+    private String markedCommand(String processedCommand, String uuid) {
+        if (!Constants.TYPE_POWERSHELL.equals(configuration.getShellType())) {
+            return "echo __COMMAND_START__" + uuid + " ; " + processedCommand
+                    + " ; echo __COMMAND_DONE__" + uuid + "\r\n";
+        }
+        String fatalErrorMessage = this.dynamicConfiguration.getSettings().getSearchOperationSettings()
+                .getGeneralFatalErrorMessage();
+        String stoppedMessage = COMMAND_STOPPED;
+        if (fatalErrorMessage != null && !fatalErrorMessage.isEmpty()) {
+            stoppedMessage = fatalErrorMessage + " " + stoppedMessage;
+        }
+        return "echo ('__COMMAND_START__' + '" + uuid + "') ; $__CONNECTOR_COMMAND_COMPLETED__ = $false\r\n"
+                + processedCommand + " ; $__CONNECTOR_COMMAND_COMPLETED__ = $true ; Write-Host '' # "
+                + uuid + "\r\n"
+                + "if (-not $__CONNECTOR_COMMAND_COMPLETED__) { Write-Output "
+                + CommandProcessor.quotePowerShellLiteral(stoppedMessage) + " }"
+                + " ; echo ('__COMMAND_DONE__' + '" + uuid + "')\r\n";
+    }
 
     public void initSshClient(){
         if (ssh == null || !ssh.isConnected()) {
@@ -215,7 +262,7 @@ public class SessionManager {
     }
 
     public boolean isConnectionAlive(){
-        return ssh != null && ssh.isConnected();
+        return ssh != null && ssh.isConnected() && (session == null || session.isOpen());
     }
 
     public void disposeSshClient(){
@@ -224,7 +271,14 @@ public class SessionManager {
                 FlagSettings disposeScriptSettings = this.dynamicConfiguration.getSettings().getConnectorSettings().getDisposeScript();
                 if (this.configuration.isUsePersistentShell() && disposeScriptSettings != null && disposeScriptSettings.isEnabled()){
                     LOG.info("Executing DisposeScript.");
-                    this.execViaShell(disposeScriptSettings.getValue());
+                    // Only in an open shell; a failed script does not skip the disconnect.
+                    if (session != null && session.isOpen()) {
+                        try {
+                            this.execViaShell(disposeScriptSettings.getValue());
+                        } catch (RuntimeException e) {
+                            LOG.error(e, "Dispose script failed, disconnecting anyway");
+                        }
+                    }
                 }
                 LOG.info("Disposing SSHClient");
                 ssh.disconnect();
@@ -239,6 +293,9 @@ public class SessionManager {
         if (ssh != null && ssh.isConnected() && !ssh.isAuthenticated()) {
             authManager.authenticate(ssh);
         }
+        if (session != null && !session.isOpen()) {
+            closeSession();
+        }
         try {
             if (ssh != null && ssh.isConnected() && session == null) {
                 session = ssh.startSession();
@@ -250,6 +307,7 @@ public class SessionManager {
                             shell.getInputStream(),
                             Charset.forName(configuration.getRemoteCharset())
                     ));
+                    logErrorOutput(shell.getErrorStream());
 
                     String preloadScriptPath = "";
                     FlagSettings preloadScriptSettings = this.dynamicConfiguration.getSettings().getConnectorSettings().getPreloadScript();
@@ -262,8 +320,27 @@ public class SessionManager {
                 }
             }
         } catch (Exception e) {
+            closeSession();
             throw new ConnectionFailedException("Error starting SSH session/shell: " + e.getMessage(), e);
         }
+    }
+
+    // Unread stderr fills the channel window (about 2 MB in one command) and stops stdout as well.
+    // Debug level only: a shell's error messages can quote the command line with its values.
+    private void logErrorOutput(InputStream errorStream) {
+        Thread reader = new Thread(() -> {
+            try (Reader text = new InputStreamReader(errorStream, Charset.forName(configuration.getRemoteCharset()))) {
+                char[] chunk = new char[8192];
+                int length;
+                while ((length = text.read(chunk)) != -1) {
+                    LOG.ok("SHELL STDERR: {0}", new String(chunk, 0, length).trim());
+                }
+            } catch (IOException e) {
+                LOG.ok("Shell error output closed: {0}", e.getMessage());
+            }
+        }, "ssh-shell-stderr");
+        reader.setDaemon(true);
+        reader.start();
     }
 
     private void executePreloadScript(String preloadScriptPath,FlagSettings preloadScriptSettings) {

@@ -107,7 +107,8 @@ public class CommandProcessor {
         ConnectorSettings passwordConfiguration = this.dynamicConfiguration.getSettings().getConnectorSettings();
 
         for (Attribute attribute : attributes) {
-                List<Object> values = attribute.getValue();
+                // A copy: the attribute's list is read-only, or null when it has no value.
+                List<Object> values = attribute.getValue() == null ? new ArrayList<>() : new ArrayList<>(attribute.getValue());
 
             if(values.isEmpty()) {
                 //if midpoint sends replace attr with null we need to set corresponding constant that need to be handled by the remote script

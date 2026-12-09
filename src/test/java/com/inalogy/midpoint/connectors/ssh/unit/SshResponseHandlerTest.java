@@ -287,4 +287,19 @@ public class SshResponseHandlerTest {
         SshResponseHandler handler = new SshResponseHandler(exchangeSchema, response, dc);
         handler.parseCreateOperation();
     }
+
+    @Test
+    public void testParseSearch_headerWithoutUidColumn_throwsConnectorExceptionNamingTheColumn() {
+        String response = "Guid||UPN||email\nguid-1||user1@test.com||user1@mail.com";
+        SshResponseHandler handler = new SshResponseHandler(exchangeSchema, response, exchangeBasic());
+
+        ConnectorException thrown = Assert.expectThrows(ConnectorException.class, handler::parseSearchOperation);
+        Assert.assertTrue(thrown.getMessage().contains("ExchangeGuid"), thrown.getMessage());
+    }
+
+    @Test(expectedExceptions = InvalidCreateScriptOutputException.class)
+    public void testParseCreate_headerOnly_throws() {
+        String response = "ExchangeGuid||UserPrincipalName";
+        new SshResponseHandler(exchangeSchema, response, exchangeBasic()).parseCreateOperation();
+    }
 }
