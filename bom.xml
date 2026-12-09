@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<bom serialNumber="urn:uuid:2c61c9ff-b44f-3019-9c48-807404c06bf9" version="1" xmlns="http://cyclonedx.org/schema/bom/1.6">
+<bom serialNumber="urn:uuid:1812fa17-b633-3a44-a07a-560a5af0dd69" version="1" xmlns="http://cyclonedx.org/schema/bom/1.6">
   <metadata>
-    <timestamp>2026-12-08T08:06:46Z</timestamp>
+    <timestamp>2026-12-09T11:22:21Z</timestamp>
     <lifecycles>
       <lifecycle>
         <phase>build</phase>
@@ -28,11 +28,11 @@
         </component>
       </components>
     </tools>
-    <component type="library" bom-ref="pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.4?type=jar">
+    <component type="library" bom-ref="pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.5?type=jar">
       <group>com.inalogy.midpoint.connectors</group>
       <name>ssh</name>
-      <version>1.3.4</version>
-      <purl>pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.4?type=jar</purl>
+      <version>1.3.5</version>
+      <purl>pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.5?type=jar</purl>
       <externalReferences>
         <reference type="distribution-intake">
           <url>https://nexus.evolveum.com/nexus/content/repositories/releases/</url>
@@ -594,7 +594,7 @@
     </component>
   </components>
   <dependencies>
-    <dependency ref="pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.4?type=jar">
+    <dependency ref="pkg:maven/com.inalogy.midpoint.connectors/ssh@1.3.5?type=jar">
       <dependency ref="pkg:maven/com.hierynomus/sshj@0.40.0?type=jar"/>
       <dependency ref="pkg:maven/org.jetbrains/annotations@26.1.0?type=jar"/>
       <dependency ref="pkg:maven/org.slf4j/slf4j-api@2.0.17?type=jar"/>
