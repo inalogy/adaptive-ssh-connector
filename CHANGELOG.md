@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.3.5] - 2026-12-09
+### Security
+- **Breaking:** `knownHosts` is now required. Previously an empty `knownHosts` (the default) accepted any host key, so the connector sent its credentials to whatever answered at the host and port. `validate()` now fails when `knownHosts` has no valid entry; `init()` and Test connection report why. Existing configurations without `knownHosts` stop starting after the upgrade until `knownHosts` or `acceptAnyHostKey` is set.
+- Blank, comment and unreadable `knownHosts` lines no longer count as entries.
+
+### Added
+- New property `acceptAnyHostKey` (default `false`) deliberately restores the old behaviour of accepting any host key. It applies only while `knownHosts` is empty.
+
+### Fixed
+- `knownHosts` entries for a port other than 22 (`[host]:port`, as written by `ssh-keyscan -p`) never matched because the port was ignored. Host names are now compared in lower case, as OpenSSH does.
+- Persistent shell recovers from a dead shell, connection or stderr flood:
+  - Output that ends before the end marker (shell or connection closed mid-command) is now a `ConnectorIOException` instead of being returned as the command's output (an update or delete with an empty success response used to "succeed").
+  - An `IOException` while writing the command is reported and logged as a connection error instead of an immediate "SSH shell command timed out".
+  - `checkAlive()` also fails when the shell's session is closed, so the pool replaces the instance.
+  - A session whose shell failed to start or was closed is closed, and the next operation starts a new one (previously `NullPointerException` or writes to the dead shell).
+  - `dispose()` runs the dispose script only in an already open shell (it no longer starts a shell and runs the preload script just for that) and always disconnects, even when the dispose script fails.
+  - The shell's stderr is now read and logged at debug level. Previously more than about 2 MB on stderr filled the channel window and blocked stdout until the timeout.
+- PowerShell (`shellType` `powershell`, persistent shell): a terminating error in the called script (`throw`, any error with `$ErrorActionPreference = 'Stop'`, a parameter binding error), `break`/`continue` outside a loop, or a parse error no longer leaves the operation waiting for `sshResponseTimeout`. The command runs on its own line between marker lines and a stopped command is reported at once as `<generalFatalErrorMessage> The command stopped before its end: ...` (an error also when `generalFatalErrorMessage` is not configured). Other shell types keep the single line.
+  - Input lines echoed by Windows PowerShell over Win32-OpenSSH are recognised and skipped.
+  - Output written without a line end (`Write-Host -NoNewline`) is no longer joined with the next prompt's echo.
+  - Cursor-key mode escape sequences written by pwsh 7 are removed from the output.
+- Unexpected script output fails clearly:
+  - A search header without the `icfsUid` or `icfsName` column is a `ConnectorException` naming the missing column (was `NullPointerException`).
+  - Create output with a header and no value row is an `InvalidCreateScriptOutputException` with the output (was `ArrayIndexOutOfBoundsException`).
+  - An attribute with an empty value list or no value now sends `scriptEmptyAttribute` (was `UnsupportedOperationException` / `NullPointerException`).
+- A search now stops when `ResultsHandler.handle()` returns `false`; previously a full search kept passing objects after midPoint asked it to stop.
+- Disposing one pooled connector instance no longer clears the shared schema cache, which caused a `NullPointerException` in other instances and needless schema rebuilds. The cache is still refreshed when the schema file's hash changes.
+
 ## [1.3.4] - 2026-12-08
 ### Security
 - PowerShell parameter values are now sent as single-quoted literals (shellType `powershell`). Previously they were wrapped in double quotes, so PowerShell expanded `$name` and `$(...)` inside them and a value could run code on the target host. Single-quote characters (including the typographic ones PowerShell accepts) are doubled; line breaks are sent outside the quotes as `` `r ``/`` `n `` so the command stays on one line and the persistent shell no longer waits for more input. Other shell types are unchanged.
